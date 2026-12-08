@@ -18,10 +18,9 @@ public class CloseInventoryListeners implements Listener {
 
         // get inventory and check
         if(event.getView() instanceof AnvilView){
-            if (!(AnvilGUIOpening.isOpening(player))){
-                return;
-            }
-            NamingAnvilGUI namingAnvilGUI = AnvilGUIOpening.anvilOpening.get(player.getUniqueId());
+            // 閉じた時点で登録を外す（外さないと以後の金床クリックがすべてキャンセルされる）
+            NamingAnvilGUI namingAnvilGUI = AnvilGUIOpening.anvilOpening.remove(player.getUniqueId());
+            if (namingAnvilGUI == null) return;
             namingAnvilGUI.onClose(player);
             return;
         }

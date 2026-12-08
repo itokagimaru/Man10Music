@@ -50,6 +50,7 @@ public class NamingAnvilGUI {
         Player player = (Player) event.getWhoClicked();
         ItemStack clicked = event.getCurrentItem();
         String input = anvilInv.getRenameText();
+        if (input == null || input.isBlank()) input = "未設定";  // 入力欄が空なら新規作成時と同じ名前にする
 
         if (("decision").equals(ItemData.BUTTON_ID.get(clicked))){
             anvilInv.setItem(0,null);

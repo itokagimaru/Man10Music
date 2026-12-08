@@ -3,6 +3,7 @@ package io.github.itokagimaru.mun10music.gui.menu.daw;
 import io.github.itokagimaru.mun10music.Man10Music;
 import io.github.itokagimaru.mun10music.data.ItemData;
 import io.github.itokagimaru.mun10music.gui.menu.base.BaseGuiHolder;
+import io.github.itokagimaru.mun10music.manager.PlayMusicManager;
 import io.github.itokagimaru.mun10music.manager.music.Music;
 import io.github.itokagimaru.mun10music.manager.music.MusicManager;
 import io.github.itokagimaru.mun10music.manager.music.Track;
@@ -47,7 +48,7 @@ public class MusicEditMenuHolder extends BaseGuiHolder {
             meta.customName(Component.text("削除").color(NamedTextColor.RED));
         });
         ItemData.BUTTON_ID.set(delete, "DELETE");
-        inv.setItem(7, delete);
+        inv.setItem(8, delete);  // 他のボタンから2枠離して押し間違いを防ぐ（旧: 7）
     }
 
 
@@ -77,11 +78,19 @@ public class MusicEditMenuHolder extends BaseGuiHolder {
                 player.openInventory(musicAuthorHolder.getInventory());
             }
             case "DELETE" -> {
-                MusicManager.deleteMusicFromDb(Man10Music.getInstance().getMySQLManager(), music.getId()).thenAccept(success -> {
-                    Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
+                Man10Music plugin = Man10Music.getInstance();
+                MusicManager.deleteMusicFromDb(plugin.getMySQLManager(), music.getId()).thenAccept(success -> {
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        String composerName = Bukkit.getOfflinePlayer(music.getComposerUUID()).getName();
+                        String info = "実行者=" + player.getName() + "(" + player.getUniqueId() + ")"
+                                + " 曲ID=" + music.getId() + " タイトル=" + music.getTitle()
+                                + " 作者=" + (composerName != null ? composerName : "不明") + "(" + music.getComposerUUID() + ")";
                         if (success) {
+                            PlayMusicManager.stopUnpublished(music.getId());  // DAWで再生・試聴中なら止める
+                            plugin.getLogger().info("[削除:GUI] " + info);
                             player.sendMessage(Component.text("楽曲を削除しました").color(NamedTextColor.GREEN));
                         } else {
+                            plugin.getLogger().warning("[削除:GUI] 失敗 " + info);
                             player.sendMessage(Component.text("楽曲の削除に失敗しました").color(NamedTextColor.RED));
                         }
                         player.closeInventory();

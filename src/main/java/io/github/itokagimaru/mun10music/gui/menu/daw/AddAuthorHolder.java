@@ -3,6 +3,7 @@ package io.github.itokagimaru.mun10music.gui.menu.daw;
 import io.github.itokagimaru.mun10music.Man10Music;
 import io.github.itokagimaru.mun10music.data.ItemData;
 import io.github.itokagimaru.mun10music.data.StringKey;
+import io.github.itokagimaru.mun10music.db.MySQLManager;
 import io.github.itokagimaru.mun10music.gui.menu.base.BaseGuiHolder;
 import io.github.itokagimaru.mun10music.manager.music.AuthorityTableManager;
 import io.github.itokagimaru.mun10music.manager.music.Music;
@@ -21,6 +22,7 @@ import org.bukkit.inventory.meta.SkullMeta;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 public class AddAuthorHolder extends BaseGuiHolder {
     Music music;
@@ -52,32 +54,28 @@ public class AddAuthorHolder extends BaseGuiHolder {
             String uuidStr = PLAYER_HEAD_UUID.get(clicked);
             if (uuidStr == null) return;
             UUID uuid = UUID.fromString(uuidStr);
-            List<UUID> relates = music.getRelates();
-            if (relates == null) {
-                relates = new ArrayList<>();
-            } else {
-                relates = new ArrayList<>(relates);
-            }
-            if (relates.contains(uuid)) return;
-            relates.add(uuid);
-            music.setRelates(relates);
-            MusicManager.saveMusicToDb(Man10Music.getInstance().getMySQLManager(), music).thenRun(() -> {
-                AuthorityTableManager authorityTableManager = new AuthorityTableManager(Man10Music.getInstance().getMySQLManager());
-                authorityTableManager.grant(Bukkit.getPlayer(uuid), music.getId()).thenRun(() -> {
-                    Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
+            MySQLManager mysql = Man10Music.getInstance().getMySQLManager();
+            // 追加後の共同編集者リストを先に作っておく（作曲者本人は入れない）
+            List<UUID> newRelates = new ArrayList<>(music.getRelates() == null ? List.of() : music.getRelates());
+            if (!newRelates.contains(uuid) && !uuid.equals(music.getComposerUUID())) newRelates.add(uuid);
+
+            // 先に権限を付与し、成功したら relates も更新する
+            new AuthorityTableManager(mysql).grant(uuid, music.getId())
+                    .thenCompose(granted -> granted
+                            ? MusicManager.updateRelates(mysql, music.getId(), newRelates)
+                            : CompletableFuture.completedFuture(false))
+                    .exceptionally(e -> false)
+                    .thenAccept(success -> Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
+                        if (!success) {
+                            player.sendMessage(Component.text("権限の付与に失敗しました").color(NamedTextColor.RED));
+                            return;
+                        }
+                        music.setRelates(newRelates);
                         player.sendMessage(Component.text("権限を付与しました").color(NamedTextColor.GREEN));
                         closeFlag = false;
                         MusicAuthorHolder authorHolder = new MusicAuthorHolder(music);
                         player.openInventory(authorHolder.getInventory());
-                    });
-                }).exceptionally(ex -> {
-                    Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
-                        player.sendMessage(Component.text("権限の付与に失敗しました").color(NamedTextColor.RED));
-                    });
-                    return null;
-                });
-
-            });
+                    }));
         }
     }
 

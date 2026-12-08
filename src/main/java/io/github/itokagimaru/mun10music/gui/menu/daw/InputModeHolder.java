@@ -10,6 +10,7 @@ import io.github.itokagimaru.mun10music.manager.PacketManager;
 import io.github.itokagimaru.mun10music.manager.PlayMusicManager;
 import io.github.itokagimaru.mun10music.manager.music.Music;
 import io.github.itokagimaru.mun10music.manager.music.MusicManager;
+import io.github.itokagimaru.mun10music.manager.music.PendingSaveManager;
 import io.github.itokagimaru.mun10music.manager.music.Track;
 import io.github.itokagimaru.mun10music.task.PlayMusic;
 import io.github.itokagimaru.mun10music.util.MakeItem;
@@ -40,6 +41,7 @@ public class InputModeHolder extends BaseGuiHolder {
     int maxNoteId = 31;
 
     boolean isPlaying = false; //操作を受け付けるか
+    private PlayMusic previewPlay;  // この画面で始めた試聴（ほかの再生と区別する）
 
     int selectedSlot = 0;
     int page = 1;
@@ -97,8 +99,15 @@ public class InputModeHolder extends BaseGuiHolder {
     );
 
     public InputModeHolder(Music music, Track track) {
-        this.music = music;
-        this.musicList = music.getMusic(track);
+        // 保存に失敗して保持中の内容があれば、そちらで再開する
+        Music pendingMusic = PendingSaveManager.get(music.getId());
+        this.music = pendingMusic != null ? pendingMusic : music;
+        // 曲の長さの上限より短いトラックは、後ろを0で伸ばす（短いまま後ろのページを開くとエラーになるため）
+        for (Track t : TRACK_ORDER) {
+            int[] data = this.music.getMusic(t);
+            if (data.length < Man10Music.MUSIC_LENGTH) this.music.setMusic(t, Arrays.copyOf(data, Man10Music.MUSIC_LENGTH));
+        }
+        this.musicList = this.music.getMusic(track);
         this.track = track;
         this.inv = Bukkit.createInventory(this, 54, Component.text("InputMode").color(NamedTextColor.WHITE));
         setup();
@@ -161,11 +170,10 @@ public class InputModeHolder extends BaseGuiHolder {
         ItemStack structure = new ItemStack(Material.STRUCTURE_VOID);
         MakeItem.setItemMeta(structure, "全削除", null, 0, ItemData.BUTTON_ID, "ALL DELETE");
         bottomIcons.put(33, new BottomIcon(structure.clone(), event -> {
-            int[] reset = new int[Man10Music.MUSIC_LENGTH];
-            Arrays.fill(reset, 0);
-            musicList = reset;
-
-            inputGuiUpdate(0);
+            Player player = (Player) event.getWhoClicked();
+            closeFlag = false;  // 確認画面へ移るだけなので、保存・メインメニューへの遷移はしない
+            ClearTrackConfirmHolder confirmHolder = new ClearTrackConfirmHolder(this, getTrackLabel(track));
+            player.openInventory(confirmHolder.getInventory());
         }));
 
         ItemStack insertRest = new ItemStack(Material.WRITABLE_BOOK);
@@ -196,6 +204,24 @@ public class InputModeHolder extends BaseGuiHolder {
         updateFakeItemInPlayerInventorySlot(player);
     }
 
+    /** 今のトラックを空にする（全削除の確認GUIから呼ぶ） */
+    public void clearCurrentTrack() {
+        musicList = new int[Man10Music.MUSIC_LENGTH];
+    }
+
+    /** 確認GUIから打ち込み画面に戻る */
+    public void reopen(Player player) {
+        closeFlag = true;
+        open(player);
+    }
+
+    /** 画面を開かずに保存だけする（確認GUIを開いたままログアウトした場合） */
+    public void saveWithoutOpening(Player player) {
+        setMusicEndpoint();
+        music.setMusic(track, musicList);
+        PendingSaveManager.saveOrKeep(player, music);
+    }
+
     public void inputGuiUpdate(int offset) {
         if (musicList == null) {
             return;
@@ -223,6 +249,7 @@ public class InputModeHolder extends BaseGuiHolder {
             icon.setAmount(7 - (noteId + 2) / 6);
             while (noteId >= 7) noteId -= 6;
             MakeItem.setItemMeta(icon, "", null, scaleCmd(icons(), noteId), ItemData.TOP_NOTE, topNote);
+            this.address.set(icon, -1);//クリック時反応しないように
             this.inv.setItem(i * 9, icon);
         }
         icon.setAmount(1);
@@ -321,16 +348,20 @@ public class InputModeHolder extends BaseGuiHolder {
         closeFlag = false;
         setMusicEndpoint();
         music.setMusic(track, musicList);
-        MusicManager.saveMusicToDb(Man10Music.getInstance().getMySQLManager(), music);
-        Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
-            MainMenuHolder mainMenuHolder = new MainMenuHolder();
-            player.openInventory(mainMenuHolder.getInventory());
-            Bukkit.getScheduler().runTask(Man10Music.getInstance(), player::updateInventory);
+        // 保存が成功してからメインメニューへ（失敗時は確認GUIが開く）
+        PendingSaveManager.saveOrAsk(player, music, () -> {
+            player.updateInventory();
+            Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
+                MainMenuHolder mainMenuHolder = new MainMenuHolder();
+                player.openInventory(mainMenuHolder.getInventory());
+            });
         });
     }
 
     @Override
     public void onPlayNote(int count, Player player) {
+        // 試聴以外（ウォークマンなど）の再生では画面を動かさない
+        if (previewPlay == null || PlayMusicManager.getMusic(player) != previewPlay) return;
         page = count / 8 + 1;
         if (page < 1) page = 1;
         selectedSlot = count % 8;
@@ -353,7 +384,7 @@ public class InputModeHolder extends BaseGuiHolder {
         BottomIcon bottomIcon = bottomIcons.get(slot);
         if (bottomIcon != null) {
             if (isPlaying) {
-                if (!("STOP").equals(ItemData.BUTTON_ID.get(bottomIcon.getIcon()))){
+                if (!("STOP").equals(ItemData.BUTTON_ID.get(bottomIcon.icon()))){
                     Player player = (Player) event.getWhoClicked();
                     stopMusic(player);
                     onStopMusic(player, page, topNote);
@@ -372,8 +403,8 @@ public class InputModeHolder extends BaseGuiHolder {
                 int note = this.note.get(icon);
                 int address = this.address.get(icon);
 
-                if (note == -1) return;
-                if (address == -1) return;
+                if (note <= -1) return;
+                if (address <= -1) return;
                 if (event.isRightClick()) {
                     note++;
                 }
@@ -381,7 +412,6 @@ public class InputModeHolder extends BaseGuiHolder {
                     note = 1;
                 }
                 musicList[address + ((page - 1) * 8)] = note;
-                player.sendMessage(Component.text("note: " + note + ", address: " + address));
                 inputGuiUpdate(0);
             }
         }
@@ -391,7 +421,7 @@ public class InputModeHolder extends BaseGuiHolder {
     private void changeTrack(Player player, Track track) {
         setMusicEndpoint();
         music.setMusic(this.track, musicList);
-        MusicManager.saveMusicToDb(Man10Music.getInstance().getMySQLManager(), music);
+        PendingSaveManager.saveOrKeep(player, music);  // 打ち込み中なのでGUIは出さない
         musicList = music.getMusic(track);
         this.track = track;
         setTrackIcon();
@@ -533,8 +563,7 @@ public class InputModeHolder extends BaseGuiHolder {
                 case RIGHT -> startPreviewPlay(player, 0, false);
                 case SHIFT_LEFT -> startPreviewPlay(player, getMusicIndex(), true);
                 case SHIFT_RIGHT -> startPreviewPlay(player, 0, true);
-                default -> {
-                }
+                default -> {}
             }
             setStopIcon(page, topNote);
         }));
@@ -556,11 +585,10 @@ public class InputModeHolder extends BaseGuiHolder {
 
     private void stopMusic(Player player) {
         isPlaying = false;
-        PlayMusic playMusic = PlayMusicManager.getMusic(player);
-        AutPlayManager.set(player, false);
-        if (playMusic != null) {
-            playMusic.stopTask(player);
-        }
+        PlayMusic current = PlayMusicManager.getMusic(player);
+        // この画面で始めた試聴だけを止める（ウォークマンの再生には触らない）
+        if (current != null && current == previewPlay) current.stopTask(player);
+        previewPlay = null;
     }
 
     private void updateTopNoteForPlayback(int index) {
@@ -583,9 +611,11 @@ public class InputModeHolder extends BaseGuiHolder {
     private void updateFakeItemInPlayerInventorySlot(Player player) {
         HashMap<Integer, ItemStack> fakeItemInPlayerInventorySlot = new HashMap<>();
         for (var entry : bottomIcons.entrySet()) {
-            fakeItemInPlayerInventorySlot.put(entry.getKey(), entry.getValue().getIcon());
+            fakeItemInPlayerInventorySlot.put(entry.getKey(), entry.getValue().icon());
         }
         Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
+            // 送信の時点でこのGUIを開いていなければ送らない（閉じた後に送ると、自分のインベントリ画面の装備枠などにずれて表示される）
+            if (player.getOpenInventory().getTopInventory() != inv) return;
             PacketManager.setFakeItemInPlayerSlot(player, fakeItemInPlayerInventorySlot);
         });
     }
@@ -597,16 +627,16 @@ public class InputModeHolder extends BaseGuiHolder {
         music.setMusic(track, musicList);
         setMusicEndpoint();
         EnumSet<Track> trackSet = currentTrackOnly ? EnumSet.of(track) : EnumSet.allOf(Track.class);
-        PlayMusic playing = PlayMusicManager.getMusic(player);
-        if (playing != null) {
-            playing.stopTask(player);
-        }
+        // ウォークマンなど、同じプレイヤーで鳴っている再生を監視・自動再生ごと止めてから始める
+        PlayMusicManager.forceStop(player);
         PlayMusic play = new PlayMusic();
         play.setPrivate(true, player.getWorld());
         play.setRequester(player);
+        play.setPerformer(player);
         PlayMusicManager.setPlayingMusic(player, play);
         AutPlayManager.set(player, false);
-        play.playMusic(player, music, startIndex, trackSet, musicData().getDefaultVolume(), musicData().getSoundRange());
+        play.playMusic(music, startIndex, trackSet, musicData().getDefaultVolume(), musicData().getSoundRange());
+        previewPlay = play;
         isPlaying = true;
     }
 
@@ -744,21 +774,7 @@ public class InputModeHolder extends BaseGuiHolder {
     }
 }
 
-class BottomIcon {
-    private final ItemStack icon;
-    private final Consumer<InventoryClickEvent> clickAction;
-    BottomIcon(ItemStack icon, Consumer<InventoryClickEvent> clickAction) {
-        this.icon = icon;
-        this.clickAction = clickAction;
-    }
-
-    public ItemStack getIcon() {
-        return icon;
-    }
-
-    public Consumer<InventoryClickEvent> getClickAction() {
-        return clickAction;
-    }
+record BottomIcon(ItemStack icon, Consumer<InventoryClickEvent> clickAction) {
 
     public void runClickAction(InventoryClickEvent event) {
         if (clickAction == null) return;
