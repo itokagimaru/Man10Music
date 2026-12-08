@@ -18,6 +18,8 @@ import io.github.itokagimaru.mun10music.manager.music.Track;
 import io.github.itokagimaru.mun10music.util.MakeItem;
 import io.github.itokagimaru.mun10music.util.PlaySound;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -37,10 +39,16 @@ public class PlayMusic {
     BasePlayMusicHolder requestHolder;
     float volume;
     Double soundRange;
+    Entity performer;
+    boolean suppressLog = false;  // 再生ログを出さないか（ループ・再開時）
+    BasePlayMusicHolder sequenceOwner;  // 監視タスクを持つGUI
+    int position = 0;  // 現在の再生位置（続きから再開する用）
+    int musicId = -1;  // 再生中の曲ID
+    int publicId = -1;  // 再生中の公開ID（公開データでなければ -1）
 
     public void setPrivate(boolean bool, World world){
         if (Man10Music.getInstance().getPluginConfigData().getMusic().getCantPlayPublicWorlds().contains(world.getName())){
-            isPrivate = false;
+            isPrivate = true;
             return;
         }
         isPrivate = bool;
@@ -55,6 +63,54 @@ public class PlayMusic {
         }
     }
 
+    public void setPerformer(Entity entity){
+        performer = entity;
+    }
+
+    public void setSequenceOwner(BasePlayMusicHolder holder) {
+        sequenceOwner = holder;
+    }
+
+    public BasePlayMusicHolder getSequenceOwner() {
+        return sequenceOwner;
+    }
+
+    public int getPosition() {
+        return position;
+    }
+
+    public int getMusicId() {
+        return musicId;
+    }
+
+    public int getPublicId() {
+        return publicId;
+    }
+
+    public void suppressLog() {
+        suppressLog = true;
+    }
+
+    /** 曲と監視をまとめて止める（次の曲やループには進まない） */
+    public void forceStop() {
+        stopTask();
+        if (sequenceOwner != null) sequenceOwner.requestStopFromExternal();
+        // 開き直されたGUIの表示も戻す
+        if (requestHolder != null && requestHolder != sequenceOwner) {
+            requestHolder.requestStopFromExternal();
+        }
+    }
+
+    /** 削除された曲だけを止める（監視があれば次の曲へ進む） */
+    public void skipDeleted() {
+        if (sequenceOwner == null) {
+            stopTask(performer);  // 打ち込み画面の試聴
+            return;
+        }
+        stopTask();
+        PlayMusicManager.removeMusic(performer);
+    }
+
     public BasePlayMusicHolder getRequestHolder() {
         return requestHolder;
     }
@@ -64,12 +120,11 @@ public class PlayMusic {
         requestHolder = holder;
     }
 
-    public void playMusic(Entity target, int[] musicRed, int[] musicAqua, int[] musicGreen, int[] musicYellow, int bpm, float volume, Double soundRange) {
-        playMusic(target, musicRed, musicAqua, musicGreen, musicYellow, bpm, volume, soundRange, 0, EnumSet.allOf(Track.class));
+    public void playMusic(int[] musicRed, int[] musicAqua, int[] musicGreen, int[] musicYellow, int bpm, float volume, Double soundRange) {
+        playMusic(musicRed, musicAqua, musicGreen, musicYellow, bpm, volume, soundRange, 0, EnumSet.allOf(Track.class));
     }
 
-    public void playMusic(Entity target,
-                          int[] musicRed,
+    public void playMusic(int[] musicRed,
                           int[] musicAqua,
                           int[] musicGreen,
                           int[] musicYellow,
@@ -83,8 +138,11 @@ public class PlayMusic {
         if (trackSet == null || trackSet.isEmpty()) {
             return;
         }
+        if (performer == null) {
+            return;
+        }
 
-        long interval = (1200 / bpm);
+        long interval = (1200 / Math.max(bpm, 1));
         int[] red = trackSet.contains(Track.RED) ? musicRed : null;
         int[] aqua = trackSet.contains(Track.AQUA) ? musicAqua : null;
         int[] green = trackSet.contains(Track.GREEN) ? musicGreen : null;
@@ -101,17 +159,20 @@ public class PlayMusic {
             @Override
             public void run() {
                 if (count >= maxLength) {
-                    stopTask(target);
+                    stopTask(performer);
                     return;
                 }
+                position = count;
 
-                playTrack(target, red, count);
-                playTrack(target, aqua, count);
-                playTrack(target, green, count);
-                playTrack(target, yellow, count);
-                InventoryHolder holder = requester.getOpenInventory().getTopInventory().getHolder();
-                if(holder instanceof BaseGuiHolder baseGuiHolder){
-                    baseGuiHolder.onPlayNote(count, requester);
+                playTrack(performer, red, count);
+                playTrack(performer, aqua, count);
+                playTrack(performer, green, count);
+                playTrack(performer, yellow, count);
+                if (performer instanceof Player performPlayer) {
+                    InventoryHolder holder = performPlayer.getOpenInventory().getTopInventory().getHolder();
+                    if(holder instanceof BaseGuiHolder baseGuiHolder){
+                        baseGuiHolder.onPlayNote(count, performPlayer);
+                    }
                 }
 
                 count++;
@@ -119,17 +180,20 @@ public class PlayMusic {
         }.runTaskTimer(Man10Music.getInstance(), 0, interval);
     }
 
-    public void playMusic(Entity target, Music music, float volume, Double soundRange) {
-        Entity targetEntity = Bukkit.getEntity(target.getUniqueId());
-        if (targetEntity == null) return;
+    public void playMusic(Music music, float volume, Double soundRange) {
+        if (performer == null) return;
         if (music == null) return;
-        playMusic(target, music, 0, EnumSet.allOf(Track.class), volume, soundRange);
+        playMusic(music, 0, EnumSet.allOf(Track.class), volume, soundRange);
     }
 
-    public void playMusic(Entity target, Music music, int startIndex, EnumSet<Track> trackSet, float volume, Double soundRange) {
+    public void playMusic(Music music, int startIndex, EnumSet<Track> trackSet, float volume, Double soundRange) {
+        if (performer == null) return;
         if (music == null) return;
+        if (PlayMusicManager.isDeleted(music)) return;
+        musicId = music.getId();
+        publicId = music.getPublicId();
+        logPlay(music);
         playMusic(
-                target,
                 music.getMusic(Track.RED),
                 music.getMusic(Track.AQUA),
                 music.getMusic(Track.GREEN),
@@ -142,20 +206,52 @@ public class PlayMusic {
         );
     }
 
-    public void playMusic(Entity target, int musicID, float volume, Double soundRange) {
+    public void playMusic(int musicID, float volume, Double soundRange) {
+        if (performer == null) return;
         MusicManager.loadMusicFromDb(Man10Music.getInstance().getMySQLManager(), musicID).thenAccept(music -> {
             if (music == null) return;
-            playMusic(target, music, volume, soundRange);
+            playMusic(music, volume, soundRange);
         });
     }
 
-    public void playPublishedMusic(Entity target, int musicID, float volume, Double soundRange) {
+    public void playPublishedMusic(int musicID, float volume, Double soundRange) {
+        if (performer == null) return;
         PublishedMusicManager.loadPublishedByPublicId(Man10Music.getInstance().getMySQLManager(), musicID).thenAccept(music -> {
             if (music == null) return;
-            playMusic(target, music, volume, soundRange);
+            playMusic(music, volume, soundRange);
         });
     }
 
+    /** 再生開始ログをターミナルに出力する（削除対象を探す手掛かり用） */
+    private void logPlay(Music music) {
+        // ループ・再開時は開始ログを出さない
+        if (suppressLog) return;
+        OfflinePlayer composer = Bukkit.getOfflinePlayer(music.getComposerUUID());
+        String composerName = composer.getName() != null ? composer.getName() : "不明";
+        String requesterName = requester != null ? requester.getName() : "なし";
+        // 再生方法の判別（公開IDあり=ラジオかウォークマン、監視GUIなし=試聴）
+        String source;
+        String idText;
+        if (music.getPublicId() > 0) {
+            source = performer instanceof Player ? "ウォークマン" : "ラジオ";
+            idText = "公開ID=" + music.getPublicId() + " 曲ID=" + music.getId();
+        } else {
+            source = sequenceOwner == null ? "DAW試聴" : "DAW再生";
+            idText = "曲ID=" + music.getId();
+        }
+        // Entityの位置取得はメインスレッドで行う
+        Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
+            Location loc = performer.getLocation();
+            Man10Music.getInstance().getLogger().info(
+                    "[再生:" + source + "] " + idText
+                            + " タイトル=" + music.getTitle()
+                            + " 作者=" + composerName + "(" + music.getComposerUUID() + ")"
+                            + " 再生元=" + performer.getType() + ":" + performer.getName()
+                            + " 依頼者=" + requesterName
+                            + " 場所=" + loc.getWorld().getName()
+                            + " " + loc.getBlockX() + "," + loc.getBlockY() + "," + loc.getBlockZ());
+        });
+    }
 
     public ItemStack getCassetteIcon() {
         return cassetteIcon;
@@ -172,6 +268,7 @@ public class PlayMusic {
         PlayMusicManager.removeMusic(target);
         if (AutPlayManager.get(target)) {
             PlayMusic play = new PlayMusic();
+            play.sequenceOwner = sequenceOwner;
             play.setPrivate(isPrivate, target.getWorld());
             play.setRequester(requester);
             PlayMusicManager.setPlayingMusic(target, play);
@@ -189,7 +286,7 @@ public class PlayMusic {
     }
 
     public void stopTask(){
-        task.cancel();
+        if (task != null) task.cancel();
     }
 
     private void playTrack(Entity target, int[] music, int index) {

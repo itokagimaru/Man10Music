@@ -51,9 +51,17 @@ public class DawsPlayModeHolder extends BasePlayMusicHolder {
     }
 
     @Override
+    protected void startSequence(Player player) {
+        // ウォークマンなど、同じプレイヤーで鳴っている再生を監視・自動再生ごと止めてから始める
+        PlayMusicManager.forceStop(player);
+        super.startSequence(player);
+    }
+
+    @Override
     public void onClose(Player player) {
         PlayMusic play = PlayMusicManager.getMusic(player);
-        if (play != null) play.stopTask(player);
+        // この画面で始めた再生だけを止める（ウォークマンの再生には触らない）
+        if (play != null && play.getSequenceOwner() == this) play.stopTask(player);
         if(!closeFlag)return;
         closeFlag = false;
         Bukkit.getScheduler().runTask(Man10Music.getInstance(),() -> {

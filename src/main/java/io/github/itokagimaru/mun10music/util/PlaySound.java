@@ -27,7 +27,14 @@ public class PlaySound {
         }
         for (Entity entity : target.getWorld().getNearbyEntities(target.getLocation(),soundRange,soundRange,soundRange)){
             if(entity instanceof Player player){
-                player.playSound(target.getLocation(), "soundid" + playSound, SoundCategory.RECORDS, volume, pitch);
+                double distance = player.getLocation().distance(target.getLocation());
+                if (distance < 1 && 1 + distance < soundRange){
+                    distance++;
+                }
+                // 距離が1未満のまま残る場合（範囲が狭い設定）は1として扱い、ゼロ除算を防ぐ
+                if (distance < 1) distance = 1;
+                float calcVolume = (float) (volume * (soundRange/distance));
+                player.playSound(player.getLocation(), "soundid" + playSound, SoundCategory.RECORDS, calcVolume, pitch);
             }
         }
 

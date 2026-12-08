@@ -25,6 +25,7 @@ import java.util.concurrent.CompletableFuture;
 
 public class ItemsPlayModeHolder extends BasePlayMusicHolder {
     private final Player player;
+    private int loadToken = 0;  // 曲リスト読み込みの世代番号（古い読み込み結果で上書きしないため）
 
     public ItemsPlayModeHolder(Player requester, Entity performer) {
         super(null);
@@ -55,6 +56,16 @@ public class ItemsPlayModeHolder extends BasePlayMusicHolder {
         if (clickedItem == null) return;
 
         String buttonId = ItemData.BUTTON_ID.get(clickedItem);
+        setPerformer(player);
+        if ("PLAY".equals(buttonId) && (musics == null || musics.isEmpty())) {
+            ItemStack selected = inv.getItem(7);
+            if (selected == null || !"RECORD BUTTON".equals(ItemData.BUTTON_ID.get(selected))) {
+                player.sendMessage("カセットが選択されていません");
+            } else {
+                player.sendMessage("読み込み中です。少し待ってから再生してください");
+            }
+            return;
+        }
         if ("STOP".equals(buttonId)) {
             // STOP時は自動再生をOFFにして再起動を抑止
             AutPlayManager.set(getPerformingTarget(player), false);
@@ -68,6 +79,11 @@ public class ItemsPlayModeHolder extends BasePlayMusicHolder {
             setRecordIcons(clickedItem);
             setMusics();
         } else if (Objects.equals(buttonId, "RECORD BUTTON")) {
+            // カセットを抜いたら再生を止め、曲リストも空にする
+            PlayMusicManager.forceStop(getPerformingTarget(player));
+            inv.setItem(0, upDateAutoPlayIcon(false));  // forceStop で自動再生も解除されるので表示を合わせる
+            loadToken++;
+            musics = Collections.emptyList();
             removeIcon();
         } else if (Objects.equals(buttonId, "AUTPLAY_ICON")) {
             Entity target = getPerformingTarget(player);
@@ -137,9 +153,12 @@ public class ItemsPlayModeHolder extends BasePlayMusicHolder {
             return;
         }
 
+        int token = ++loadToken;
         getMusics(ItemData.PUBLISHED_MUSIC_IDS.get(selected)).thenAccept(loaded -> {
-            // メインスレッドで状態更新
-            Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> musics = loaded);
+            // メインスレッドで状態更新（途中でカセットが抜かれた・差し替えられた場合は捨てる）
+            Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
+                if (token == loadToken) musics = loaded;
+            });
         });
     }
 

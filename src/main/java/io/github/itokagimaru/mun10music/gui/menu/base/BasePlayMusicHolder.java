@@ -5,6 +5,7 @@ import io.github.itokagimaru.mun10music.config.Icons;
 import io.github.itokagimaru.mun10music.data.ItemData;
 import io.github.itokagimaru.mun10music.manager.PlayMusicManager;
 import io.github.itokagimaru.mun10music.manager.music.Music;
+import io.github.itokagimaru.mun10music.manager.music.Track;
 import io.github.itokagimaru.mun10music.task.PlayMusic;
 import io.github.itokagimaru.mun10music.util.MakeItem;
 import net.kyori.adventure.text.Component;
@@ -17,7 +18,10 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public abstract class BasePlayMusicHolder extends BaseGuiHolder {
     protected List<Music> musics;
@@ -27,6 +31,9 @@ public abstract class BasePlayMusicHolder extends BaseGuiHolder {
     private BukkitTask sequenceTask;
     private PlayMusic currentPlay;
     protected boolean isPrivate;
+    private Player sequencePlayer;  // PLAYを押したプレイヤー
+    private int resumePosition = 0;  // 再開位置
+    private final Set<String> loggedMusicIds = new HashSet<>();  // 今回のPLAYでログを出した「曲ID:公開ID」
 
     public BasePlayMusicHolder(List<Music> musics) {
         this.musics = musics;
@@ -61,12 +68,17 @@ public abstract class BasePlayMusicHolder extends BaseGuiHolder {
         switch (ItemData.BUTTON_ID.get(item)) {
             case "PLAY" -> {
                 if (musics == null || musics.isEmpty()) return;
+                loggedMusicIds.clear();  // PLAYごとに曲の初回だけログを出す
                 startSequence(player);
             }
             case "STOP" -> {
                 stopRequested = true;
                 stopSequenceMonitor();
                 PlayMusic play = PlayMusicManager.getMusic(target);
+                // 開き直したGUIから止めた場合、再生を始めた元のGUIの監視も止める（止めないと元のGUIが次の曲を始めてしまう）
+                if (play != null && play.getSequenceOwner() != null && play.getSequenceOwner() != this) {
+                    play.getSequenceOwner().requestStopFromExternal();
+                }
 
                 setPlayIcon();
 
@@ -78,6 +90,10 @@ public abstract class BasePlayMusicHolder extends BaseGuiHolder {
     }
 
     protected void startSequence(Player player) {
+        sequencePlayer = player;
+        Entity target = getPerformingTarget(player);
+        PlayMusicManager.discardPaused(target);
+        stopOtherPlay(target);
         stopRequested = false;
         currentIndex = 0;
         setStopIcon();
@@ -85,18 +101,62 @@ public abstract class BasePlayMusicHolder extends BaseGuiHolder {
         startSequenceMonitor(player);
     }
 
+    /** 同じ再生元で鳴っている前の再生を、始めたGUIの監視ごと止める（自動再生の設定は残す） */
+    private void stopOtherPlay(Entity target) {
+        PlayMusic other = PlayMusicManager.getMusic(target);
+        if (other == null) return;
+        PlayMusicManager.removeMusic(target);
+        other.forceStop();  // 曲を止め、元のGUIの監視と表示も止める
+    }
+
     protected void startTrack(Player player) {
+        startTrack(player, 0);
+    }
+
+    private void startTrack(Player player, int startPosition) {
+        Entity target = getPerformingTarget(player);
+        // 全曲が削除済みなら完全停止（無限ループ防止）
+        if (musics.stream().allMatch(m -> PlayMusicManager.isDeleted(m))) {
+            PlayMusicManager.forceStop(target);
+            requestStopFromExternal();
+            return;
+        }
+        // 削除済みの曲を飛ばす
+        while (currentIndex < musics.size() && PlayMusicManager.isDeleted(musics.get(currentIndex))) {
+            currentIndex++;
+            startPosition = 0;
+        }
         if (currentIndex >= musics.size()) {
             onSequenceFinished(player);
             return;
         }
-        Entity target = getPerformingTarget(player);
+        Music music = musics.get(currentIndex);
         currentPlay = new PlayMusic();
-        currentPlay.setPrivate(isPrivate, player.getWorld());
+        currentPlay.setSequenceOwner(this);
+        if (!loggedMusicIds.add(music.getId() + ":" + music.getPublicId())) currentPlay.suppressLog();
+        currentPlay.setPrivate(isPrivate, target.getWorld());
         currentPlay.setRequester(player);
+        currentPlay.setPerformer(target);
         onCreatePlay(player, currentPlay);
         PlayMusicManager.setPlayingMusic(target, currentPlay);
-        currentPlay.playMusic(target, musics.get(currentIndex), musicData().getDefaultVolume(), musicData().getSoundRange());
+        currentPlay.playMusic(music, startPosition, EnumSet.allOf(Track.class), musicData().getDefaultVolume(), musicData().getSoundRange());
+    }
+
+    /** 位置を覚えて監視を止める */
+    public void pauseSequence() {
+        resumePosition = currentPlay != null ? currentPlay.getPosition() : 0;
+        stopRequested = true;
+        stopSequenceMonitor();
+    }
+
+    /** 新しいEntityで続きから再開する */
+    public void resumeSequence(Entity newPerformer) {
+        if (sequencePlayer == null || musics == null || musics.isEmpty()) return;
+        setPerformer(newPerformer);
+        stopRequested = false;
+        setStopIcon();
+        startTrack(sequencePlayer, resumePosition);
+        startSequenceMonitor(sequencePlayer);
     }
 
     protected void onCreatePlay(Player player, PlayMusic play) {

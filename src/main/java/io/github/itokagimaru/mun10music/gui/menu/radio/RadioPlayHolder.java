@@ -13,6 +13,7 @@ import io.github.itokagimaru.mun10music.util.MakeItem;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.ItemStack;
@@ -24,7 +25,8 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
 public class RadioPlayHolder extends BasePlayMusicHolder {
-    private final ArmorStand stand;
+    private ArmorStand stand;  // 再読み込み時に差し替える
+    private int loadToken = 0;  // 曲リスト読み込みの世代番号（古い読み込み結果で上書きしないため）
 
     public RadioPlayHolder(Player requester, ArmorStand stand) {
         super(null);
@@ -61,14 +63,16 @@ public class RadioPlayHolder extends BasePlayMusicHolder {
         String buttonId = ItemData.BUTTON_ID.get(clicked);
         Player player = (Player) event.getWhoClicked();
 
-        if (stand == null) {
+        // 消えたスタンドの古いGUIからは操作させない
+        if (stand == null || !stand.isValid()) {
             player.sendMessage("GUIをもう一度開きなおしてください");
             return;
         }
 
         if ("PLAY".equals(buttonId)) {
             ItemStack selected = inv.getItem(7);
-            if (selected == null) {
+            // 抜いた後の枠はバリアなので、カセットのボタンかどうかで判定する
+            if (selected == null || !"RECORD BUTTON".equals(ItemData.BUTTON_ID.get(selected))) {
                 player.sendMessage("カセットが選択されていません");
                 return;
             }
@@ -93,6 +97,10 @@ public class RadioPlayHolder extends BasePlayMusicHolder {
             setRecordIcons(clicked);
             setMusics(clicked.clone());
         } else if (Objects.equals(buttonId, "RECORD BUTTON")) {
+            // カセットを抜いたら再生を止め、曲リストも空にする
+            PlayMusicManager.forceStop(stand);
+            loadToken++;
+            musics = Collections.emptyList();
             removeIcon();
         }
     }
@@ -121,9 +129,12 @@ public class RadioPlayHolder extends BasePlayMusicHolder {
             return;
         }
 
+        int token = ++loadToken;
         getMusics(ItemData.PUBLISHED_MUSIC_IDS.get(selected)).thenAccept(loaded -> {
-            // メインスレッドで状態更新
-            Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> musics = loaded);
+            // メインスレッドで状態更新（途中でカセットが抜かれた・差し替えられた場合は捨てる）
+            Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
+                if (token == loadToken) musics = loaded;
+            });
         });
     }
 
@@ -163,6 +174,13 @@ public class RadioPlayHolder extends BasePlayMusicHolder {
 
     private Icons icons() {
         return iconsData();
+    }
+
+    @Override
+    public void resumeSequence(Entity newPerformer) {
+        if (!(newPerformer instanceof ArmorStand newStand)) return;
+        stand = newStand;
+        super.resumeSequence(newStand);
     }
 
     @Override
