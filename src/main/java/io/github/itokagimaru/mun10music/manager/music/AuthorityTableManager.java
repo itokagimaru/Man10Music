@@ -22,8 +22,14 @@ public class AuthorityTableManager {
     }
 
     public CompletableFuture<Boolean> grant(Player player, int musicId) {
+        if (player == null) return CompletableFuture.completedFuture(false);
+        return grant(player.getUniqueId(), musicId);
+    }
+
+    /** UUIDで権限を付与する（オフラインのプレイヤーにも使える） */
+    public CompletableFuture<Boolean> grant(UUID uuid, int musicId) {
         return CompletableFuture.supplyAsync(() -> {
-            if (mysql == null || player == null || musicId <= 0) return false;
+            if (mysql == null || uuid == null || musicId <= 0) return false;
 
             // 重複ペアは無視して権限を付与する
             String sql = "INSERT IGNORE INTO authority_table (uuid, music_id) VALUES (?, ?)";
@@ -31,7 +37,7 @@ public class AuthorityTableManager {
             try (Connection con = mysql.getConn();
                  PreparedStatement ps = con.prepareStatement(sql)) {
 
-                ps.setString(1, player.getUniqueId().toString());
+                ps.setString(1, uuid.toString());
                 ps.setInt(2, musicId);
                 ps.executeUpdate();
                 return true;
@@ -44,8 +50,14 @@ public class AuthorityTableManager {
     }
 
     public CompletableFuture<Boolean> revoke(Player player, int musicId) {
+        if (player == null) return CompletableFuture.completedFuture(false);
+        return revoke(player.getUniqueId(), musicId);
+    }
+
+    /** UUIDで権限を削除する（オフラインのプレイヤーにも使える） */
+    public CompletableFuture<Boolean> revoke(UUID uuid, int musicId) {
         return CompletableFuture.supplyAsync(() -> {
-            if (mysql == null || player == null || musicId <= 0) return false;
+            if (mysql == null || uuid == null || musicId <= 0) return false;
 
             // 対象の権限紐づけを削除する
             String sql = "DELETE FROM authority_table WHERE uuid = ? AND music_id = ?";
@@ -53,7 +65,7 @@ public class AuthorityTableManager {
             try (Connection con = mysql.getConn();
                  PreparedStatement ps = con.prepareStatement(sql)) {
 
-                ps.setString(1, player.getUniqueId().toString());
+                ps.setString(1, uuid.toString());
                 ps.setInt(2, musicId);
                 ps.executeUpdate();
                 return true;

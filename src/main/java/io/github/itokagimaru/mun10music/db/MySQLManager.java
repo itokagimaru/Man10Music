@@ -22,7 +22,7 @@ public class MySQLManager {
                         "music_yellow MEDIUMBLOB NOT NULL," +
                         "name VARCHAR(100) NOT NULL," +
                         "bpm INT NOT NULL" +
-                        ");";
+                        ") DEFAULT CHARSET=utf8mb4;";  // 日本語・絵文字のタイトルを扱えるようにする
 
         try (Connection con = ds.getConnection();
              Statement stmt = con.createStatement()) {
@@ -40,7 +40,7 @@ public class MySQLManager {
                         "uuid CHAR(36) NOT NULL," +
                         "music_id INT NOT NULL," +
                         "PRIMARY KEY (uuid, music_id)" +
-                        ");";
+                        ") DEFAULT CHARSET=utf8mb4;";
 
         try (Connection con = ds.getConnection();
              Statement stmt = con.createStatement()) {
@@ -65,7 +65,7 @@ public class MySQLManager {
                         "music_yellow MEDIUMBLOB NOT NULL," +
                         "name VARCHAR(100) NOT NULL," +
                         "bpm INT NOT NULL" +
-                        ");";
+                        ") DEFAULT CHARSET=utf8mb4;";  // 日本語・絵文字のタイトルを扱えるようにする
 
         try (Connection con = ds.getConnection();
              Statement stmt = con.createStatement()) {

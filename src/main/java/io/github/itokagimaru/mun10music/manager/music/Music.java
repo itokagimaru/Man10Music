@@ -16,6 +16,7 @@ public class Music {
     private String title;
     private final EnumMap<Track, int[]> musicByTrack;
     private int bpm;
+    private int publicId = -1;  // 公開ID（-1=公開曲として読み込まれていない）
 
     private Music(int id,
                   UUID composerUUID,
@@ -77,6 +78,14 @@ public class Music {
 
     public int getId() {
         return id;
+    }
+
+    public int getPublicId() {
+        return publicId;
+    }
+
+    public void setPublicId(int publicId) {
+        this.publicId = publicId;
     }
 
     public UUID getComposerUUID() {

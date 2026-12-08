@@ -41,6 +41,8 @@ public class SampleMusicImporter {
             int version = section.getInt("version", 2);
             if (version != 2) continue;
 
+            int publicId = section.getInt("publicId", -1);
+
             YamlConfiguration temp = new YamlConfiguration();
             for (String childKey : section.getKeys(false)) {
                 temp.set(childKey, section.get(childKey));
@@ -49,40 +51,69 @@ public class SampleMusicImporter {
             Music music = MusicYamlManager.fromYaml(temp.saveToString(), fallbackComposer);
             if (music == null) continue;
 
-            PublishedMusicManager.hasSamePublishedMusicByContent(plugin.getMySQLManager(), music)
-                    .thenAccept(exists -> {
-                        if (exists) {
-                            plugin.getLogger().info("公開済みのためスキップ: " + music.getTitle());
-                            return;
-                        }
-                        MusicManager.saveMusicToDb(plugin.getMySQLManager(), music)
-                                .thenAccept(savedId -> {
-                                    if (savedId == null || savedId <= 0) {
-                                        plugin.getLogger().warning("サンプル曲の保存に失敗しました: " + music.getTitle());
-                                        return;
-                                    }
-                                    Music savedMusic = Music.fromDb(
-                                            savedId,
-                                            music.getComposerUUID().toString(),
-                                            music.getRelates(),
-                                            music.getTitle(),
-                                            music.getMusic(Track.RED),
-                                            music.getMusic(Track.AQUA),
-                                            music.getMusic(Track.GREEN),
-                                            music.getMusic(Track.YELLOW),
-                                            music.getBpm()
-                                    );
-                                    PublishedMusicManager.savePublishedMusic(plugin.getMySQLManager(), savedMusic)
-                                            .thenAccept(pubId -> {
-                                                if (pubId == null || pubId <= 0) {
-                                                    plugin.getLogger().warning("公開登録に失敗しました: " + music.getTitle());
-                                                    return;
-                                                }
-                                                plugin.getLogger().info("公開登録しました: " + music.getTitle() + " (public_id=" + pubId + ")");
-                                            });
-                                });
-                    });
+            if (publicId > 0) {
+                PublishedMusicManager.loadPublishedByPublicId(plugin.getMySQLManager(), publicId)
+                        .thenAccept(existing -> {
+                            if (existing != null) {
+                                plugin.getLogger().info("公開済みのためスキップ: " + music.getTitle() + " (public_id=" + publicId + ")");
+                                return;
+                            }
+                            saveSampleMusic(plugin, music, publicId);
+                        });
+            } else {
+                PublishedMusicManager.hasSamePublishedMusicByContent(plugin.getMySQLManager(), music)
+                        .thenAccept(exists -> {
+                            if (exists) {
+                                plugin.getLogger().info("公開済みのためスキップ: " + music.getTitle());
+                                return;
+                            }
+                            saveSampleMusic(plugin, music, -1);
+                        });
+            }
         }
     }
+
+    private static void saveSampleMusic(Man10Music plugin, Music music, int publicId) {
+        MusicManager.saveMusicToDb(plugin.getMySQLManager(), music)
+                .thenAccept(savedId -> {
+                    if (savedId == null || savedId <= 0) {
+                        plugin.getLogger().warning("サンプル曲の保存に失敗しました: " + music.getTitle());
+                        return;
+                    }
+                    Music savedMusic = Music.fromDb(
+                            savedId,
+                            music.getComposerUUID().toString(),
+                            music.getRelates(),
+                            music.getTitle(),
+                            music.getMusic(Track.RED),
+                            music.getMusic(Track.AQUA),
+                            music.getMusic(Track.GREEN),
+                            music.getMusic(Track.YELLOW),
+                            music.getBpm()
+                    );
+
+                    if (publicId > 0) {
+                        PublishedMusicManager.savePublishedMusicWithPublicId(plugin.getMySQLManager(), savedMusic, publicId)
+                                .thenAccept(pubId -> {
+                                    if (pubId == null || pubId <= 0) {
+                                        plugin.getLogger().warning("公開登録に失敗しました: " + music.getTitle() + " (public_id=" + publicId + ")");
+                                        return;
+                                    }
+                                    plugin.getLogger().info("公開登録しました: " + music.getTitle() + " (public_id=" + pubId + ")");
+                                });
+                        return;
+                    }
+
+                    PublishedMusicManager.savePublishedMusic(plugin.getMySQLManager(), savedMusic)
+                            .thenAccept(pubId -> {
+                                if (pubId == null || pubId <= 0) {
+                                    plugin.getLogger().warning("公開登録に失敗しました: " + music.getTitle());
+                                    return;
+                                }
+                                plugin.getLogger().info("公開登録しました: " + music.getTitle() + " (public_id=" + pubId + ")");
+                            });
+                });
+    }
 }
+
 

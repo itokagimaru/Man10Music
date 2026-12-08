@@ -6,6 +6,7 @@ import io.github.itokagimaru.mun10music.manager.music.Track;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -35,6 +36,81 @@ public class MusicYamlManager {
         setMusicEntry(yaml, "musicYellow", music.getMusic(Track.YELLOW));
 
         return yaml.saveToString();
+    }
+
+    public static Music fromYaml(String yamlString, UUID fallbackComposer) {
+        if (yamlString == null || yamlString.isBlank()) return null;
+
+        YamlConfiguration yaml = new YamlConfiguration();
+        try {
+            yaml.loadFromString(yamlString);
+        } catch (Exception e) {
+            return null;
+        }
+
+        int id = yaml.getInt("id", -1);
+        String composerRaw = yaml.getString("composer", "");
+        UUID composerUuid = parseUuidOrFallback(composerRaw, fallbackComposer);
+        if (composerUuid == null) return null;
+
+        List<String> relatesRaw = yaml.getStringList("relates");
+        List<UUID> relates = new ArrayList<>();
+        if (relatesRaw != null) {
+            for (String value : relatesRaw) {
+                try {
+                    relates.add(UUID.fromString(value));
+                } catch (IllegalArgumentException ignored) {
+                    // 不正UUIDは無視
+                }
+            }
+        }
+
+        String title = yaml.getString("title", "");
+        int bpm = yaml.getInt("bpm", 60);
+
+        int[] red = getMusicEntry(yaml, "musicRed");
+        int[] aqua = getMusicEntry(yaml, "musicAqua");
+        int[] green = getMusicEntry(yaml, "musicGreen");
+        int[] yellow = getMusicEntry(yaml, "musicYellow");
+
+        return Music.fromDb(
+                id,
+                composerUuid.toString(),
+                relates,
+                title,
+                red,
+                aqua,
+                green,
+                yellow,
+                bpm
+        );
+    }
+
+    private static UUID parseUuidOrFallback(String value, UUID fallback) {
+        if (value == null || value.isBlank()) return fallback;
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            return fallback;
+        }
+    }
+
+    private static int[] getMusicEntry(YamlConfiguration yaml, String key) {
+        String encoded = yaml.getString(key, "");
+        int length = yaml.getInt(key + "Length", 0);
+        if (encoded == null || encoded.isBlank()) {
+            return length > 0 ? new int[length] : new int[0];
+        }
+        try {
+            byte[] bytes = Base64.getDecoder().decode(encoded);
+            int[] decoded = MusicDataCodec.toIntArray(bytes);
+            if (length > 0 && decoded.length != length) {
+                return Arrays.copyOf(decoded, length);
+            }
+            return decoded;
+        } catch (IllegalArgumentException e) {
+            return length > 0 ? new int[length] : new int[0];
+        }
     }
 
     private static void setMusicEntry(YamlConfiguration yaml, String key, int[] musicArray) {

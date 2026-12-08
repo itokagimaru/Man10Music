@@ -13,7 +13,7 @@ public final class Musics {
     private final List<String> cantPlayPublicWorlds;
 
     public Musics(FileConfiguration config) {
-        this.maxLength = config.getInt("musicConfig.musics.maxLength", 16384);
+        this.maxLength = config.getInt("musicConfig.music.maxLength", 16384);
         this.defaultVolume = (float) config.getDouble("musicConfig.volume.default", 1.0D);
         this.autoPlayVolume = (float) config.getDouble("musicConfig.volume.autoPlay", 0.5D);
         this.soundRange = config.getDouble("musicConfig.volume.radius", 5);
