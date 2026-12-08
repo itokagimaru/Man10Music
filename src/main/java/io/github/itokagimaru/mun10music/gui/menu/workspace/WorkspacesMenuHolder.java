@@ -12,13 +12,9 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.List;
-import java.util.UUID;
 
 public class WorkspacesMenuHolder extends BaseGuiHolder {
-    private final UUID frameUuid;
-
-    public WorkspacesMenuHolder(UUID frameUuid) {
-        this.frameUuid = frameUuid;
+    public WorkspacesMenuHolder() {
         inv = Bukkit.createInventory(this, 27, Component.text("WorkspacesMenuHolder"));
         setup();
     }
@@ -42,11 +38,11 @@ public class WorkspacesMenuHolder extends BaseGuiHolder {
         String buttonId = ItemData.BUTTON_ID.get(clicked);
         switch (buttonId) {
             case "convert" -> {
-                ConvertMusicListHolder convertMusicListHolder = new ConvertMusicListHolder(player, frameUuid);
+                ConvertMusicListHolder convertMusicListHolder = new ConvertMusicListHolder(player);
                 player.openInventory(convertMusicListHolder.getInventory());
             }
             case "merge" -> {
-                MergeHolder mergeHolder = new MergeHolder(frameUuid);
+                MergeHolder mergeHolder = new MergeHolder();
                 player.openInventory(mergeHolder.getInventory());
             }
         }

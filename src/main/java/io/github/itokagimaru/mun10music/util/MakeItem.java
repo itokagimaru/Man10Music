@@ -23,7 +23,7 @@ public class MakeItem {
     public static <T> void setItemMeta(ItemStack itemstack, String name, int[] nameColor, int cmd, UsefulKey<@NonNull T> key, T val) {
         TextColor textColor = null;
         if(nameColor != null) {
-            textColor = TextColor.color(nameColor[0], nameColor[2], nameColor[3]);
+            textColor = TextColor.color(nameColor[0], nameColor[1], nameColor[2]);
         }
         applyItemMeta(itemstack, name, textColor, cmd, key, val);
     }

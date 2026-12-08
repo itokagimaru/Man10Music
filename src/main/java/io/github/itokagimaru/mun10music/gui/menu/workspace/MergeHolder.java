@@ -18,7 +18,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.ItemStack;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -27,8 +26,7 @@ public class MergeHolder extends BaseGuiHolder {
     int NUM_OF_ICONS = 5;
     ItemStack[] icons = new ItemStack[NUM_OF_ICONS];
     int SLOT_OFFSET = 1;
-
-    UUID frameUuid;
+    boolean merging = false;  // 結合処理中か（連打・クローズによる複製を防ぐ）
 
     ItemStack NULL_ICON = makeNullIcon();
     public ItemStack makeNullIcon() {
@@ -38,7 +36,7 @@ public class MergeHolder extends BaseGuiHolder {
         return nullIcon;
     }
 
-    public MergeHolder(UUID frameUuid) {
+    public MergeHolder() {
         closeFlag = true;
         inv = Bukkit.createInventory(this, 9, "Merge Menu");
         setup();
@@ -72,8 +70,16 @@ public class MergeHolder extends BaseGuiHolder {
         player.give(returnCassette);
     }
 
+    /** GUI用の印を外して、使えるカセットに戻してから返す */
+    private void returnCassette(Player player, ItemStack stack) {
+        ItemStack item = stack.clone();
+        ItemData.ITEM_ID.set(item, "recordCassette");
+        player.give(item);
+    }
+
     @Override
     public void onClick(InventoryClickEvent event) {
+        if (merging) return;  // 結合中は操作を受け付けない
         ItemStack clicked = event.getCurrentItem();
         if(clicked == null) return;
         Player player = (Player) event.getWhoClicked();
@@ -93,16 +99,20 @@ public class MergeHolder extends BaseGuiHolder {
         } else if (("decision").equals(buttonID)){
             int len = getLength();
             if (len < 2) {
-                player.sendMessage(Component.text(len).color(NamedTextColor.RED).decorate(TextDecoration.BOLD));
+                player.sendMessage(Component.text("結合するにはカセットが2本以上必要です").color(NamedTextColor.RED));
                 return;
             }
             int[] mergeMusicsID = merge();
-            player.sendMessage(Component.text("結合中..." + Arrays.toString(mergeMusicsID)).color(NamedTextColor.GREEN).decorate(TextDecoration.BOLD));
+            ItemStack[] used = icons.clone();  // 失敗時に返すために控えておく
+            setup();          // 先に枠を空にする（閉じても元のカセットが返らないようにする）
+            merging = true;
+            player.sendMessage(Component.text("結合中...").color(NamedTextColor.GREEN).decorate(TextDecoration.BOLD));
             List<CompletableFuture<PublishedMusic>> futures = new ArrayList<>();
             for (int publicId : mergeMusicsID) {
                 if (publicId <= 0) continue;
                 futures.add(PublishedMusicManager.loadPublishedByPublicId(Man10Music.getInstance().getMySQLManager(), publicId)
-                        .thenApply(music -> music == null ? null : new PublishedMusic(publicId, music)));
+                        .thenApply(music -> music == null ? null : new PublishedMusic(publicId, music))
+                        .exceptionally(e -> null));  // 例外でも処理を止めない
             }
             CompletableFuture
                     .allOf(futures.toArray(new CompletableFuture[0]))
@@ -114,13 +124,20 @@ public class MergeHolder extends BaseGuiHolder {
                         }
 
                         Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
+                            merging = false;
                             if (!player.isOnline()) return;
-                            if (mergeMusics.isEmpty()) return;
+                            if (mergeMusics.isEmpty()) {
+                                // 結合できなかったので元のカセットを返す
+                                for (ItemStack stack : used) {
+                                    if (stack != NULL_ICON) returnCassette(player, stack);
+                                }
+                                player.sendMessage(Component.text("結合に失敗しました").color(NamedTextColor.RED));
+                                return;
+                            }
                             ItemStack mergedCassette = CassetteManager.makeMergedCassetteItem(mergeMusics);
                             FakeEnchant.addFakeEnchant(mergedCassette);
                             player.give(mergedCassette);
                             PlaySound.playAnvilUse(player);
-                            setup();
                         });
                     });
         }
@@ -154,10 +171,10 @@ public class MergeHolder extends BaseGuiHolder {
     public void onClose(Player  player) {
         if (!closeFlag)return;
         closeFlag = false;
-        WorkspacesMenuHolder workspacesMenuHolder = new WorkspacesMenuHolder(frameUuid);
+        WorkspacesMenuHolder workspacesMenuHolder = new WorkspacesMenuHolder();
         for (ItemStack stack : icons){
             if(stack == NULL_ICON)continue;
-            player.give(stack);
+            returnCassette(player, stack);  // 印を外して返す
         }
         Bukkit.getScheduler().runTask(Man10Music.getInstance(), () -> {
             player.openInventory(workspacesMenuHolder.getInventory());
