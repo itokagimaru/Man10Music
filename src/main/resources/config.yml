@@ -64,3 +64,6 @@ icons:
       yellow:
         up: 20
         down: 21
+
+sampleMusic:
+  imported: false

@@ -1,6 +1,6 @@
 name: Man10Music
 version: '1.0-SNAPSHOT'
-main: io.github.itokagimaru.mun10music.Man10Music
+main: io.github.itokagimaru.man10music.Man10Music
 api-version: '1.21'
 
 permissions:
