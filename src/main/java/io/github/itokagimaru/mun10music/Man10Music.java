@@ -6,6 +6,11 @@ import io.github.itokagimaru.mun10music.db.MySQLManager;
 import io.github.itokagimaru.mun10music.gui.listener.ClickInventoryListener;
 import io.github.itokagimaru.mun10music.gui.listener.CloseInventoryListeners;
 import io.github.itokagimaru.mun10music.listeners.ItemUseListener;
+import io.github.itokagimaru.mun10music.listeners.PlaybackListener;
+import io.github.itokagimaru.mun10music.manager.PlayMusicManager;
+import io.github.itokagimaru.mun10music.manager.SampleMusicImporter;
+import io.github.itokagimaru.mun10music.manager.music.Music;
+import io.github.itokagimaru.mun10music.manager.music.PendingSaveManager;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
@@ -42,7 +47,8 @@ public class Man10Music extends JavaPlugin implements Listener {
                 this,
                 new ClickInventoryListener(),
                 new ItemUseListener(),
-                new CloseInventoryListeners()
+                new CloseInventoryListeners(),
+                new PlaybackListener()
         );
         getSLF4JLogger().info("イベントリスナーを登録しました。");
 
@@ -60,6 +66,9 @@ public class Man10Music extends JavaPlugin implements Listener {
                 getConfig().getString("mysql.user"),
                 getConfig().getString("mysql.password")
         );
+
+        // サンプル曲を公開局へ登録
+        SampleMusicImporter.importSampleMusics(this);
 
     }
 
@@ -81,7 +90,15 @@ public class Man10Music extends JavaPlugin implements Listener {
     }
 
     @Override
-    public void onDisable(){}
+    public void onDisable(){
+        PlayMusicManager.stopAll();
+        // 保存できていない打ち込み内容があれば警告を残す（メモリ上なので停止すると失われる）
+        for (Music music : PendingSaveManager.getAll().values()) {
+            getLogger().warning("[保存] 未保存のまま停止 曲ID=" + music.getId() + " タイトル=" + music.getTitle());
+        }
+        // DBコネクションプールを閉じる（リロード時の接続残りを防ぐ）
+        if (mysql != null) mysql.close();
+    }
 
     public static Man10Music getInstance() {
         return instance;

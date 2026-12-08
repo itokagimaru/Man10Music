@@ -2,6 +2,7 @@ package io.github.itokagimaru.mun10music.commands;
 
 import io.github.itokagimaru.mun10music.Man10Music;
 import io.github.itokagimaru.mun10music.gui.menu.workspace.WorkspacesMenuHolder;
+import io.github.itokagimaru.mun10music.manager.PlayMusicManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
@@ -15,7 +16,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.ByteBuffer;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 
@@ -29,16 +29,14 @@ public class MmusicFurnitures implements CommandExecutor, TabCompleter {
             Man10Music.getInstance().getLogger().info("このコマンドはコンソールからのみ使用できます");
             return false;
         }
-        Man10Music.getInstance().getLogger().info(Arrays.toString(args));
         switch (args[0]) {
             case "workspace" -> {
                 if (args.length < 2) return false;
                 String playerName = args[1];
                 Player player = Bukkit.getPlayer(playerName);
-                Man10Music.getInstance().getLogger().info(args[1]);
                 if (player == null) return false;
 
-                WorkspacesMenuHolder workspacesMenuHolder = new WorkspacesMenuHolder(player.getUniqueId());
+                WorkspacesMenuHolder workspacesMenuHolder = new WorkspacesMenuHolder();
                 player.openInventory(workspacesMenuHolder.getInventory());
                 return true;
             }
@@ -68,8 +66,15 @@ public class MmusicFurnitures implements CommandExecutor, TabCompleter {
                 ArmorStand stand = null;
                 for (Entity entity : entities) {
                     byte isMarker = entity.getPersistentDataContainer().getOrDefault(new NamespacedKey("mmusic", "radiomarker"), PersistentDataType.BYTE, (byte) 0);
-                    if (isMarker != (byte) 0 || !(entity instanceof ArmorStand)) continue;
+                    if (isMarker != (byte) 1 || !(entity instanceof ArmorStand)) continue;
                     stand = (ArmorStand) entity;
+                }
+                // 削除時は新規生成しない
+                if ("remove".equals(args[1])) {
+                    if (stand == null) return false;
+                    PlayMusicManager.forceStop(stand);  // 再生を止めてから消す
+                    stand.remove();
+                    return true;
                 }
                 if (stand == null){//無ければ生み出す
                     stand = world.spawn(location, ArmorStand.class, armorStand -> {
@@ -81,12 +86,6 @@ public class MmusicFurnitures implements CommandExecutor, TabCompleter {
                     stand.getPersistentDataContainer().set(new NamespacedKey("mmusic", "radiomarker"), PersistentDataType.BYTE, (byte) 1);
                 }
                 switch (args[1]) {
-                    case "remove" -> {
-                        // アマスタがあるなら消す
-                        if (stand == null) return false;
-                        stand.remove();
-                        return true;
-                    }
                     case "play" -> {
                         // アマスタがあるならラジオGUIを開く
                         if (stand == null) return false;
